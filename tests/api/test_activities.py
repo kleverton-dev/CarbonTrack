@@ -1,4 +1,5 @@
 import httpx
+import pytest
 
 BASE_URL = "http://127.0.0.1:8000"
 
@@ -66,3 +67,33 @@ def test_invalid_category_returns_422():
             json={"category": "invalida", "consumption": 100},
         )
         assert resp.status_code == 422
+
+@pytest.mark.parametrize(
+    "category,consumption",
+    [
+        ("energy", 100),
+        ("fuel", 100),
+        ("transport", 100),
+    ],
+)
+def test_create_get_and_delete_by_category(category, consumption):
+    with httpx.Client(base_url=BASE_URL, timeout=10.0) as client:
+        create_resp = client.post(
+            "/activities",
+            json={"category": category, "consumption": consumption},
+        )
+        assert create_resp.status_code == 201
+        created = create_resp.json()
+
+        assert created["category"] == category
+        assert created["consumption"] == consumption
+        assert created["emissions"] > 0
+
+        activity_id = created["id"]
+
+        get_resp = client.get(f"/activities/{activity_id}")
+        assert get_resp.status_code == 200
+        assert get_resp.json()["id"] == activity_id
+
+        delete_resp = client.delete(f"/activities/{activity_id}")
+        assert delete_resp.status_code in (200, 204)
