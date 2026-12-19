@@ -1,0 +1,148 @@
+
+from fastapi import FastAPI, HTTPException, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import create_engine, Column, Integer, Float, String
+from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from typing import Literal
+
+# DATABASE
+DATABASE_URL = "sqlite:///./carbontrack.db"
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False}
+)
+
+SessionLocal = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine
+)
+
+Base = declarative_base()
+
+
+# EMISSION FACTORS (DEMONSTRATIVE)
+EMISSION_FACTORS = {
+    "energy": 0.05,
+    "fuel": 2.31,
+    "transport": 0.12
+}
+
+
+# DATABASE MODEL
+class Activity(Base):
+    __tablename__ = "activities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    category = Column(String, nullable=False)
+    consumption = Column(Float, nullable=False)
+    emissions = Column(Float, nullable=False)
+
+
+Base.metadata.create_all(bind=engine)
+
+
+# VALIDATION SCHEMA
+class ActivityCreate(BaseModel):
+    category: Literal["energy", "fuel", "transport"]
+    consumption: float = Field(gt=0)
+
+
+# API
+app = FastAPI(
+    title="CarbonTrack QA Lab",
+    description="Carbon emissions tracking API",
+    version="0.2.0"
+)
+
+
+# DATABASE SESSION
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@app.get("/")
+def home():
+    return {
+        "message": "CarbonTrack QA Lab API funcionando!",
+        "version": "0.2.0"
+    }
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
+
+# CREATE ACTIVITY
+@app.post("/activities", status_code=201)
+def create_activity(
+    activity: ActivityCreate,
+    db: Session = Depends(get_db)
+):
+    factor = EMISSION_FACTORS[activity.category]
+    emissions = round(activity.consumption * factor, 2)
+
+    new_activity = Activity(
+        category=activity.category,
+        consumption=activity.consumption,
+        emissions=emissions
+    )
+
+    db.add(new_activity)
+    db.commit()
+    db.refresh(new_activity)
+
+    return {
+        "id": new_activity.id,
+        "category": new_activity.category,
+        "consumption": new_activity.consumption,
+        "emissions": new_activity.emissions,
+        "unit": "kgCO2e"
+    }
+
+
+# LIST ACTIVITIES
+@app.get("/activities")
+def list_activities(db: Session = Depends(get_db)):
+    return db.query(Activity).all()
+
+
+# GET ACTIVITY BY ID
+@app.get("/activities/{activity_id}")
+def get_activity(activity_id: int, db: Session = Depends(get_db)):
+    activity = db.query(Activity).filter(
+        Activity.id == activity_id
+    ).first()
+
+    if activity is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Activity not found"
+        )
+
+    return activity
+
+
+# DELETE ACTIVITY
+@app.delete("/activities/{activity_id}")
+def delete_activity(activity_id: int, db: Session = Depends(get_db)):
+    activity = db.query(Activity).filter(
+        Activity.id == activity_id
+    ).first()
+
+    if activity is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Activity not found"
+        )
+
+    db.delete(activity)
+    db.commit()
+
+    return {"message": "Activity deleted successfully"}
