@@ -4,6 +4,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, Column, Integer, Float, String
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from typing import Literal
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 # DATABASE
 DATABASE_URL = "sqlite:///./carbontrack.db"
@@ -46,7 +48,7 @@ Base.metadata.create_all(bind=engine)
 # VALIDATION SCHEMA
 class ActivityCreate(BaseModel):
     category: Literal["energy", "fuel", "transport"]
-    consumption: float = Field(gt=0)
+    consumption: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
 
 
 # API
@@ -56,6 +58,15 @@ app = FastAPI(
     version="0.2.0"
 )
 
+# ERRO 422 SEM ECOAR O VALOR RECEBIDO
+# (se o valor for NaN/Infinity, ecoar quebra o JSON e vira erro 500)
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    errors = [
+        {"loc": e["loc"], "msg": e["msg"], "type": e["type"]}
+        for e in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 # DATABASE SESSION
 def get_db():
