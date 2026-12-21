@@ -1,6 +1,5 @@
-
 from fastapi import FastAPI, HTTPException, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, Column, Integer, Float, String
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from typing import Literal
@@ -44,11 +43,19 @@ class Activity(Base):
 
 Base.metadata.create_all(bind=engine)
 
-
-# VALIDATION SCHEMA
 class ActivityCreate(BaseModel):
     category: Literal["energy", "fuel", "transport"]
     consumption: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+
+# RESPONSE SCHEMA (formato único de resposta para todos os endpoints)
+class ActivityResponse(BaseModel):
+    id: int
+    category: str
+    consumption: float
+    emissions: float
+    unit: str = "kgCO2e"
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 # API
@@ -91,7 +98,7 @@ def health():
 
 
 # CREATE ACTIVITY
-@app.post("/activities", status_code=201)
+@app.post("/activities", status_code=201, response_model=ActivityResponse)
 def create_activity(
     activity: ActivityCreate,
     db: Session = Depends(get_db)
@@ -109,23 +116,17 @@ def create_activity(
     db.commit()
     db.refresh(new_activity)
 
-    return {
-        "id": new_activity.id,
-        "category": new_activity.category,
-        "consumption": new_activity.consumption,
-        "emissions": new_activity.emissions,
-        "unit": "kgCO2e"
-    }
+    return new_activity
 
 
 # LIST ACTIVITIES
-@app.get("/activities")
+@app.get("/activities", response_model=list[ActivityResponse])
 def list_activities(db: Session = Depends(get_db)):
     return db.query(Activity).all()
 
 
 # GET ACTIVITY BY ID
-@app.get("/activities/{activity_id}")
+@app.get("/activities/{activity_id}", response_model=ActivityResponse)
 def get_activity(activity_id: int, db: Session = Depends(get_db)):
     activity = db.query(Activity).filter(
         Activity.id == activity_id
